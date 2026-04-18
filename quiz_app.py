@@ -149,8 +149,9 @@ hr { border-color: rgba(168,85,247,0.1) !important; }
 .week-start-btn button:hover { background: linear-gradient(135deg, #2563eb, #60a5fa) !important; }
 
 /* Toggle styling */
-.shuffle-toggle { background: linear-gradient(145deg, #10102a, #1a1a3e); border: 1px solid rgba(168,85,247,0.1); border-radius: 12px; padding: 1rem 1.5rem; margin-bottom: 1rem; }
-.shuffle-toggle p { color: #c8c8e0 !important; margin: 0; }
+.settings-panel { background: linear-gradient(145deg, #10102a, #1a1a3e); border: 1px solid rgba(168,85,247,0.1); border-radius: 12px; padding: 1.5rem; margin-bottom: 1.5rem; }
+.settings-panel p { color: #c8c8e0 !important; margin: 0; }
+.settings-title { color: #a855f7 !important; font-weight: 700; margin-bottom: 1rem !important; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -158,7 +159,6 @@ hr { border-color: rgba(168,85,247,0.1) !important; }
 # ─── Parse Questions ───
 @st.cache_data
 def load_questions():
-    # Support both local and deployed paths
     script_dir = os.path.dirname(os.path.abspath(__file__))
     filepath = os.path.join(script_dir, "Untitled.txt")
     with open(filepath, "r", encoding="utf-8") as f:
@@ -256,8 +256,6 @@ WEEK_COLORS = {
 
 # ─── Shuffle Helpers ───
 def prepare_quiz(question_indices, questions, shuffle_questions, shuffle_options):
-    """Prepare quiz data: optionally shuffle question order and option order.
-    Returns list of dicts with shuffled options and correct answer tracked."""
     indices = list(question_indices)
     if shuffle_questions:
         random.shuffle(indices)
@@ -274,7 +272,7 @@ def prepare_quiz(question_indices, questions, shuffle_questions, shuffle_options
             "week": q["week"],
             "question": q["question"],
             "options": opts,
-            "answer": answer,  # answer is tracked by value, not position
+            "answer": answer,
         })
     return prepared
 
@@ -283,10 +281,11 @@ def prepare_quiz(question_indices, questions, shuffle_questions, shuffle_options
 def init_state():
     defaults = {
         "mode": None, "current_week": None, "q_index": 0, "answers": {},
-        "show_results": False, "quiz_questions": [],  # list of prepared dicts
+        "show_results": False, "quiz_questions": [],
         "sequential_feedback": {}, "quiz_finished": False,
         "history": [],
         "shuffle_questions": False, "shuffle_options": False,
+        "instant_feedback": False,
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -345,7 +344,7 @@ def render_history_chart():
     hist = st.session_state.history
     if len(hist) < 2:
         return
-    color_map = {"Week": "#3b82f6", "Sequential": "#a855f7", "Random": "#fb923c"}
+    color_map = {"Week": "#3b82f6", "120": "#a855f7", "Random": "#fb923c"}
     attempts = [h["attempt"] for h in hist]
     pcts = [h["pct"] for h in hist]
     colors = [color_map.get(h["mode"].split()[0], "#a855f7") for h in hist]
@@ -392,17 +391,97 @@ def show_results_section(quiz_qs, answers, mode_label):
             st.markdown(f'<div class="result-wrong"><strong>Q{i+1}. {q["question"]}</strong><br><span class="your-ans">Your answer: {user_ans}</span><br><span class="correct-ans">Correct answer: {q["answer"]}</span></div>', unsafe_allow_html=True)
 
 
-# ─── Shuffle Toggle UI ───
-def show_shuffle_toggles():
-    """Show shuffle toggles and return (shuffle_questions, shuffle_options)."""
-    st.markdown('<div class="shuffle-toggle">', unsafe_allow_html=True)
-    c1, c2 = st.columns(2)
+# ─── Settings UI ───
+def show_settings():
+    st.markdown('<div class="settings-panel"><h3 class="settings-title">⚙️ Quiz Settings</h3>', unsafe_allow_html=True)
+    c1, c2, c3 = st.columns(3)
     with c1:
-        sq = st.toggle("Shuffle question order", value=False, key="toggle_sq")
+        sq = st.toggle("Shuffle Question Order", value=st.session_state.shuffle_questions, key="toggle_sq")
     with c2:
-        so = st.toggle("Shuffle option order", value=False, key="toggle_so")
+        so = st.toggle("Shuffle Option Order", value=st.session_state.shuffle_options, key="toggle_so")
+    with c3:
+        inst = st.toggle("Show Answer After Each Q", value=st.session_state.instant_feedback, key="toggle_inst")
     st.markdown('</div>', unsafe_allow_html=True)
-    return sq, so
+    return sq, so, inst
+
+
+# ─── Unified Question Renderer ───
+def render_active_question():
+    quiz_qs = st.session_state.quiz_questions
+    total = len(quiz_qs)
+    idx = st.session_state.q_index
+    q = quiz_qs[idx]
+
+    # Mode specifics
+    if st.session_state.mode == "week":
+        title = f"Week {st.session_state.current_week}"
+        subtext = f"Question {idx+1} of {total}"
+        btn_text = "Submit Week"
+    elif st.session_state.mode == "120":
+        title = "120 Questions Mode"
+        subtext = f"Question {idx+1} of {total} | Week {q['week']}"
+        btn_text = "Finish & See Results"
+    else:
+        title = "Random Quiz"
+        subtext = f"Question {idx+1} of {total} | Week {q['week']}"
+        btn_text = "Submit Quiz"
+
+    st.markdown(f'<div class="hero-banner" style="padding:1rem 1.5rem;"><h1 style="font-size:1.4rem;">{title}</h1><p>{subtext}</p></div>', unsafe_allow_html=True)
+
+    # Top Submit Button
+    st.markdown('<div class="submit-btn">', unsafe_allow_html=True)
+    if st.button(btn_text, use_container_width=True, key="sub_btn_top"):
+        if not st.session_state.instant_feedback:
+            if sel := st.session_state.get(f"q_{idx}"): st.session_state.answers[idx] = sel
+        st.session_state.show_results = True; st.rerun()
+    st.markdown('</div>', unsafe_allow_html=True)
+
+    st.progress((idx + 1) / total)
+    st.markdown(f'<div class="question-card"><div class="q-number">Question {idx+1} of {total} | Week {q["week"]}</div><div class="q-text">{q["question"]}</div></div>', unsafe_allow_html=True)
+
+    if st.session_state.instant_feedback:
+        already = idx in st.session_state.sequential_feedback
+        if not already:
+            selected = st.radio("Select:", q["options"], index=None, key=f"q_{idx}", label_visibility="collapsed")
+            if selected is not None:
+                st.session_state.answers[idx] = selected
+                st.session_state.sequential_feedback[idx] = (selected == q["answer"])
+                st.rerun()
+        else:
+            user_ans = st.session_state.answers[idx]
+            is_correct = st.session_state.sequential_feedback[idx]
+            for opt in q["options"]:
+                if opt == user_ans and is_correct: st.markdown(f'<div class="opt-correct">&#10003; {opt} — Correct</div>', unsafe_allow_html=True)
+                elif opt == user_ans and not is_correct: st.markdown(f'<div class="opt-wrong">&#10007; {opt}</div>', unsafe_allow_html=True)
+                elif opt == q["answer"] and not is_correct: st.markdown(f'<div class="opt-correct">&#10003; {opt} — Correct Answer</div>', unsafe_allow_html=True)
+                else: st.markdown(f'<div class="opt-neutral">{opt}</div>', unsafe_allow_html=True)
+
+            if is_correct: st.markdown('<div class="feedback-correct">✅ Correct!</div>', unsafe_allow_html=True)
+            else: st.markdown(f'<div class="feedback-wrong">❌ Incorrect. The correct answer is: {q["answer"]}</div>', unsafe_allow_html=True)
+
+            if idx < total - 1:
+                st.markdown('<div class="next-btn">', unsafe_allow_html=True)
+                if st.button("Next Question", use_container_width=True, key="nxt_btn"):
+                    st.session_state.q_index = idx + 1; st.rerun()
+                st.markdown('</div>', unsafe_allow_html=True)
+    else:
+        prev_ans = st.session_state.answers.get(idx, None)
+        selected = st.radio("Select:", q["options"], index=q["options"].index(prev_ans) if prev_ans in q["options"] else None, key=f"q_{idx}", label_visibility="collapsed")
+        c1, c2 = st.columns(2)
+        with c1:
+            if idx > 0:
+                st.markdown('<div class="prev-btn">', unsafe_allow_html=True)
+                if st.button("Previous Question", use_container_width=True, key="prev_btn"):
+                    if selected: st.session_state.answers[idx] = selected
+                    st.session_state.q_index = idx - 1; st.rerun()
+                st.markdown('</div>', unsafe_allow_html=True)
+        with c2:
+            if idx < total - 1:
+                st.markdown('<div class="next-btn">', unsafe_allow_html=True)
+                if st.button("Next Question", use_container_width=True, key="next_btn"):
+                    if selected: st.session_state.answers[idx] = selected
+                    st.session_state.q_index = idx + 1; st.rerun()
+                st.markdown('</div>', unsafe_allow_html=True)
 
 
 # ─── Main App ───
@@ -418,7 +497,8 @@ def main():
         st.markdown(f"**Total Weeks:** {len(weeks)}")
         if st.session_state.mode is not None:
             st.markdown("---")
-            st.markdown(f"**Mode:** {st.session_state.mode.title()}")
+            m_text = "120 Questions" if st.session_state.mode == "120" else st.session_state.mode.title()
+            st.markdown(f"**Mode:** {m_text}")
             if st.session_state.mode == "week" and st.session_state.current_week:
                 st.markdown(f"**Week:** {st.session_state.current_week}")
         if st.session_state.history:
@@ -435,29 +515,30 @@ def main():
     # ─── HOME ───
     if st.session_state.mode is None:
         st.markdown("""<div class="hero-banner"><h1>NPTEL ESD Quiz</h1><p>Education for Sustainable Development — 120 Questions</p></div>""", unsafe_allow_html=True)
-        st.markdown("### Choose Your Quiz Mode")
-
-        # Shuffle toggles on home
-        sq, so = show_shuffle_toggles()
+        
+        # Settings Panel
+        sq, so, inst = show_settings()
         st.session_state.shuffle_questions = sq
         st.session_state.shuffle_options = so
+        st.session_state.instant_feedback = inst
 
+        st.markdown("### Choose Your Quiz Mode")
         col1, col2, col3 = st.columns(3)
         with col1:
-            st.markdown('<div class="mode-card mode-card-week"><h3>Week by Week</h3><p>Study one week at a time. See your score after each week and move to the next.</p></div>', unsafe_allow_html=True)
+            st.markdown('<div class="mode-card mode-card-week"><h3>Week by Week</h3><p>Study one week at a time. Pick any week from 1 to 12.</p></div>', unsafe_allow_html=True)
             if st.button("Start Week Mode", key="week_btn", use_container_width=True):
                 st.session_state.mode = "week"; st.rerun()
         with col2:
-            st.markdown('<div class="mode-card mode-card-seq"><h3>All 120 Sequential</h3><p>Attempt all 120 questions in order with instant feedback after each question.</p></div>', unsafe_allow_html=True)
-            if st.button("Start Sequential", key="seq_btn", use_container_width=True):
-                st.session_state.mode = "sequential"
+            st.markdown('<div class="mode-card mode-card-seq"><h3>All 120 Questions</h3><p>Attempt all 120 questions from start to finish in order.</p></div>', unsafe_allow_html=True)
+            if st.button("Start 120 Questions", key="seq_btn", use_container_width=True):
+                st.session_state.mode = "120"
                 st.session_state.quiz_questions = prepare_quiz(range(len(questions)), questions, sq, so)
                 st.rerun()
         with col3:
-            st.markdown('<div class="mode-card mode-card-rand"><h3>Random Quiz</h3><p>All 120 questions in random order. Results shown at the end only.</p></div>', unsafe_allow_html=True)
+            st.markdown('<div class="mode-card mode-card-rand"><h3>Random Quiz</h3><p>All 120 questions randomized. A complete mix-up.</p></div>', unsafe_allow_html=True)
             if st.button("Start Random", key="rand_btn", use_container_width=True):
                 st.session_state.mode = "random"
-                st.session_state.quiz_questions = prepare_quiz(range(len(questions)), questions, True, so)  # random always shuffles questions
+                st.session_state.quiz_questions = prepare_quiz(range(len(questions)), questions, True, so)
                 st.rerun()
 
         st.markdown("---")
@@ -471,161 +552,71 @@ def main():
         if st.session_state.history:
             st.markdown("---"); st.markdown("### Your Progress"); render_history_chart()
 
-    # ─── WEEK MODE ───
-    elif st.session_state.mode == "week":
-        if st.session_state.current_week is None and not st.session_state.show_results:
-            st.markdown('<div class="hero-banner" style="padding:1.5rem;"><h1 style="font-size:1.6rem;">Week by Week Mode</h1><p>Select a week to begin</p></div>', unsafe_allow_html=True)
-            for w in weeks:
-                topic = WEEK_TOPICS.get(w, ""); color = WEEK_COLORS.get(w, "#a855f7")
-                wq = get_week_questions(questions, w)
-                c1, c2 = st.columns([3, 1])
-                with c1:
-                    st.markdown(f'<div class="week-list-card" style="border-left:4px solid {color};"><h3 style="color:{color};">Week {w}</h3><p>{topic} — {len(wq)} questions</p></div>', unsafe_allow_html=True)
-                with c2:
-                    st.markdown('<div class="week-start-btn">', unsafe_allow_html=True)
-                    if st.button("Start", key=f"week_{w}", use_container_width=True):
-                        st.session_state.current_week = w
-                        st.session_state.q_index = 0; st.session_state.answers = {}; st.session_state.show_results = False
-                        wqs = get_week_questions(questions, w)
-                        indices = [questions.index(q) for q in wqs]
-                        st.session_state.quiz_questions = prepare_quiz(indices, questions,
-                            st.session_state.shuffle_questions, st.session_state.shuffle_options)
-                        st.rerun()
-                    st.markdown('</div>', unsafe_allow_html=True)
+    # ─── WEEK MODE (Pre-Game Selection) ───
+    elif st.session_state.mode == "week" and st.session_state.current_week is None:
+        st.markdown('<div class="hero-banner" style="padding:1.5rem;"><h1 style="font-size:1.6rem;">Week by Week Mode</h1><p>Select a week to begin</p></div>', unsafe_allow_html=True)
+        for w in weeks:
+            topic = WEEK_TOPICS.get(w, ""); color = WEEK_COLORS.get(w, "#a855f7")
+            wq = get_week_questions(questions, w)
+            c1, c2 = st.columns([3, 1])
+            with c1:
+                st.markdown(f'<div class="week-list-card" style="border-left:4px solid {color};"><h3 style="color:{color};">Week {w}</h3><p>{topic} — {len(wq)} questions</p></div>', unsafe_allow_html=True)
+            with c2:
+                st.markdown('<div class="week-start-btn">', unsafe_allow_html=True)
+                if st.button("Start", key=f"week_{w}", use_container_width=True):
+                    st.session_state.current_week = w
+                    st.session_state.q_index = 0; st.session_state.answers = {}; st.session_state.show_results = False
+                    wqs = get_week_questions(questions, w)
+                    indices = [questions.index(q) for q in wqs]
+                    st.session_state.quiz_questions = prepare_quiz(indices, questions,
+                        st.session_state.shuffle_questions, st.session_state.shuffle_options)
+                    st.rerun()
+                st.markdown('</div>', unsafe_allow_html=True)
 
-        elif st.session_state.show_results:
-            week = st.session_state.current_week
-            quiz_qs = st.session_state.quiz_questions
-            st.markdown(f'<div class="hero-banner" style="padding:1.5rem;"><h1 style="font-size:1.6rem;">Week {week} — Results</h1></div>', unsafe_allow_html=True)
-            show_results_section(quiz_qs, st.session_state.answers, f"Week {week}")
-            st.markdown("---")
-            c1, c2 = st.columns(2)
-            next_week = week + 1
-            if next_week in weeks:
-                with c1:
-                    st.markdown('<div class="next-btn">', unsafe_allow_html=True)
-                    if st.button(f"Continue to Week {next_week}", use_container_width=True):
-                        st.session_state.current_week = next_week
-                        st.session_state.q_index = 0; st.session_state.answers = {}; st.session_state.show_results = False
-                        wqs = get_week_questions(questions, next_week)
-                        indices = [questions.index(q) for q in wqs]
-                        st.session_state.quiz_questions = prepare_quiz(indices, questions,
-                            st.session_state.shuffle_questions, st.session_state.shuffle_options)
-                        st.rerun()
-                    st.markdown('</div>', unsafe_allow_html=True)
-            with c2 if next_week in weeks else c1:
+    # ─── RESULTS SCREEN ───
+    elif st.session_state.show_results:
+        quiz_qs = st.session_state.quiz_questions
+        if st.session_state.mode == "week":
+            title = f"Week {st.session_state.current_week} — Results"
+            label = f"Week {st.session_state.current_week}"
+        elif st.session_state.mode == "120":
+            title = "All 120 Questions — Results"
+            label = "120 Questions"
+        else:
+            title = "Random Quiz — Results"
+            label = "Random"
+
+        st.markdown(f'<div class="hero-banner" style="padding:1.5rem;"><h1 style="font-size:1.6rem;">{title}</h1></div>', unsafe_allow_html=True)
+        show_results_section(quiz_qs, st.session_state.answers, label)
+        
+        st.markdown("---")
+        c1, c2 = st.columns(2)
+        if st.session_state.mode == "week" and st.session_state.current_week + 1 in weeks:
+            next_w = st.session_state.current_week + 1
+            with c1:
+                st.markdown('<div class="next-btn">', unsafe_allow_html=True)
+                if st.button(f"Continue to Week {next_w}", use_container_width=True):
+                    st.session_state.current_week = next_w
+                    st.session_state.q_index = 0; st.session_state.answers = {}; st.session_state.show_results = False
+                    wqs = get_week_questions(questions, next_w)
+                    indices = [questions.index(q) for q in wqs]
+                    st.session_state.quiz_questions = prepare_quiz(indices, questions, st.session_state.shuffle_questions, st.session_state.shuffle_options)
+                    st.rerun()
+                st.markdown('</div>', unsafe_allow_html=True)
+            with c2:
                 st.markdown('<div class="home-btn">', unsafe_allow_html=True)
                 if st.button("Back to Home", key="home_res", use_container_width=True):
                     reset_quiz(); st.rerun()
                 st.markdown('</div>', unsafe_allow_html=True)
         else:
-            quiz_qs = st.session_state.quiz_questions
-            total = len(quiz_qs); idx = st.session_state.q_index
-            st.markdown(f'<div class="hero-banner" style="padding:1rem 1.5rem;"><h1 style="font-size:1.4rem;">Week {st.session_state.current_week}</h1><p>Question {idx+1} of {total}</p></div>', unsafe_allow_html=True)
-            st.markdown('<div class="submit-btn">', unsafe_allow_html=True)
-            if st.button("Submit Week", use_container_width=True, key="sub_w"):
-                if sel := st.session_state.get(f"wq_{idx}"): st.session_state.answers[idx] = sel
-                st.session_state.show_results = True; st.rerun()
-            st.markdown('</div>', unsafe_allow_html=True)
-            st.progress((idx + 1) / total)
-            q = quiz_qs[idx]
-            st.markdown(f'<div class="question-card"><div class="q-number">Question {idx+1} of {total}</div><div class="q-text">{q["question"]}</div></div>', unsafe_allow_html=True)
-            prev_ans = st.session_state.answers.get(idx, None)
-            selected = st.radio("Select:", q["options"], index=q["options"].index(prev_ans) if prev_ans in q["options"] else None, key=f"wq_{idx}", label_visibility="collapsed")
-            c1, c2 = st.columns(2)
-            with c1:
-                if idx > 0:
-                    st.markdown('<div class="prev-btn">', unsafe_allow_html=True)
-                    if st.button("Previous", use_container_width=True, key="prev_w"):
-                        if selected: st.session_state.answers[idx] = selected
-                        st.session_state.q_index = idx - 1; st.rerun()
-                    st.markdown('</div>', unsafe_allow_html=True)
-            with c2:
-                if idx < total - 1:
-                    st.markdown('<div class="next-btn">', unsafe_allow_html=True)
-                    if st.button("Next", use_container_width=True, key="next_w"):
-                        if selected: st.session_state.answers[idx] = selected
-                        st.session_state.q_index = idx + 1; st.rerun()
-                    st.markdown('</div>', unsafe_allow_html=True)
-
-    # ─── SEQUENTIAL ───
-    elif st.session_state.mode == "sequential":
-        quiz_qs = st.session_state.quiz_questions
-        if st.session_state.show_results:
-            st.markdown('<div class="hero-banner" style="padding:1.5rem;"><h1 style="font-size:1.6rem;">Final Results — All 120 Questions</h1></div>', unsafe_allow_html=True)
-            show_results_section(quiz_qs, st.session_state.answers, "Sequential")
             st.markdown('<div class="home-btn">', unsafe_allow_html=True)
-            if st.button("Back to Home", use_container_width=True): reset_quiz(); st.rerun()
+            if st.button("Back to Home", key="home_res2", use_container_width=True):
+                reset_quiz(); st.rerun()
             st.markdown('</div>', unsafe_allow_html=True)
-        else:
-            total = len(quiz_qs); idx = st.session_state.q_index
-            q = quiz_qs[idx]
-            st.markdown(f'<div class="hero-banner" style="padding:1rem 1.5rem;"><h1 style="font-size:1.4rem;">Sequential Mode</h1><p>Question {idx+1} of {total} | Week {q["week"]}</p></div>', unsafe_allow_html=True)
-            st.markdown('<div class="submit-btn">', unsafe_allow_html=True)
-            if st.button("Finish and See Results", use_container_width=True, key="fin_s"):
-                st.session_state.show_results = True; st.rerun()
-            st.markdown('</div>', unsafe_allow_html=True)
-            st.progress((idx + 1) / total)
-            st.markdown(f'<div class="question-card"><div class="q-number">Question {idx+1} of {total} | Week {q["week"]}</div><div class="q-text">{q["question"]}</div></div>', unsafe_allow_html=True)
-            already = idx in st.session_state.sequential_feedback
-            if not already:
-                selected = st.radio("Select:", q["options"], index=None, key=f"sq_{idx}", label_visibility="collapsed")
-                if selected is not None:
-                    st.session_state.answers[idx] = selected
-                    st.session_state.sequential_feedback[idx] = (selected == q["answer"])
-                    st.rerun()
-            else:
-                user_ans = st.session_state.answers[idx]; is_correct = st.session_state.sequential_feedback[idx]
-                for opt in q["options"]:
-                    if opt == user_ans and is_correct: st.markdown(f'<div class="opt-correct">&#10003; {opt} — Correct</div>', unsafe_allow_html=True)
-                    elif opt == user_ans and not is_correct: st.markdown(f'<div class="opt-wrong">&#10007; {opt}</div>', unsafe_allow_html=True)
-                    elif opt == q["answer"] and not is_correct: st.markdown(f'<div class="opt-correct">&#10003; {opt} — Correct Answer</div>', unsafe_allow_html=True)
-                    else: st.markdown(f'<div class="opt-neutral">{opt}</div>', unsafe_allow_html=True)
-                if is_correct: st.markdown('<div class="feedback-correct">Correct!</div>', unsafe_allow_html=True)
-                else: st.markdown(f'<div class="feedback-wrong">Incorrect. The correct answer is: {q["answer"]}</div>', unsafe_allow_html=True)
-                if idx < total - 1:
-                    st.markdown('<div class="next-btn">', unsafe_allow_html=True)
-                    if st.button("Next Question", use_container_width=True, key="nxt_s"):
-                        st.session_state.q_index = idx + 1; st.rerun()
-                    st.markdown('</div>', unsafe_allow_html=True)
 
-    # ─── RANDOM ───
-    elif st.session_state.mode == "random":
-        quiz_qs = st.session_state.quiz_questions
-        if st.session_state.show_results:
-            st.markdown('<div class="hero-banner" style="padding:1.5rem;"><h1 style="font-size:1.6rem;">Random Quiz — Results</h1></div>', unsafe_allow_html=True)
-            show_results_section(quiz_qs, st.session_state.answers, "Random")
-            st.markdown('<div class="home-btn">', unsafe_allow_html=True)
-            if st.button("Back to Home", use_container_width=True): reset_quiz(); st.rerun()
-            st.markdown('</div>', unsafe_allow_html=True)
-        else:
-            total = len(quiz_qs); idx = st.session_state.q_index
-            q = quiz_qs[idx]
-            st.markdown(f'<div class="hero-banner" style="padding:1rem 1.5rem;"><h1 style="font-size:1.4rem;">Random Quiz</h1><p>Question {idx+1} of {total} | Week {q["week"]}</p></div>', unsafe_allow_html=True)
-            st.markdown('<div class="submit-btn">', unsafe_allow_html=True)
-            if st.button("Submit Quiz", use_container_width=True, key="sub_r"):
-                if sel := st.session_state.get(f"rq_{idx}"): st.session_state.answers[idx] = sel
-                st.session_state.show_results = True; st.rerun()
-            st.markdown('</div>', unsafe_allow_html=True)
-            st.progress((idx + 1) / total)
-            st.markdown(f'<div class="question-card"><div class="q-number">Question {idx+1} of {total} | Week {q["week"]}</div><div class="q-text">{q["question"]}</div></div>', unsafe_allow_html=True)
-            prev_ans = st.session_state.answers.get(idx, None)
-            selected = st.radio("Select:", q["options"], index=q["options"].index(prev_ans) if prev_ans in q["options"] else None, key=f"rq_{idx}", label_visibility="collapsed")
-            c1, c2 = st.columns(2)
-            with c1:
-                if idx > 0:
-                    st.markdown('<div class="prev-btn">', unsafe_allow_html=True)
-                    if st.button("Previous", use_container_width=True, key="prev_r"):
-                        if selected: st.session_state.answers[idx] = selected
-                        st.session_state.q_index = idx - 1; st.rerun()
-                    st.markdown('</div>', unsafe_allow_html=True)
-            with c2:
-                if idx < total - 1:
-                    st.markdown('<div class="next-btn">', unsafe_allow_html=True)
-                    if st.button("Next", use_container_width=True, key="nxt_r"):
-                        if selected: st.session_state.answers[idx] = selected
-                        st.session_state.q_index = idx + 1; st.rerun()
-                    st.markdown('</div>', unsafe_allow_html=True)
+    # ─── ACTIVE QUESTION RENDERER (Unified) ───
+    else:
+        render_active_question()
 
 
 if __name__ == "__main__":
