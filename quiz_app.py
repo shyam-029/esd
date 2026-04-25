@@ -4,6 +4,7 @@ import re
 import os
 import plotly.graph_objects as go
 from collections import defaultdict
+import PyPDF2
 
 # ─── Page Config ───
 st.set_page_config(
@@ -156,83 +157,125 @@ hr { border-color: rgba(168,85,247,0.1) !important; }
 """, unsafe_allow_html=True)
 
 
-# ─── Parse Questions ───
+# ─── Parse Questions from PDF ───
 @st.cache_data
 def load_questions():
     script_dir = os.path.dirname(os.path.abspath(__file__))
-    filepath = os.path.join(script_dir, "Untitled.txt")
-    with open(filepath, "r", encoding="utf-8") as f:
-        raw = f.read()
+    filepath = os.path.join(script_dir, "NPTEL SOLNS.pdf")
+
+    # Extract all text from PDF
+    with open(filepath, "rb") as f:
+        reader = PyPDF2.PdfReader(f)
+        raw = ""
+        for page in reader.pages:
+            raw += page.extract_text() + "\n"
+
     raw = raw.replace("\r\n", "\n").replace("\r", "\n")
 
-    week_blocks = []
-    lines = raw.split("\n")
-    current_week = None
-    current_lines = []
-    for line in lines:
-        stripped = line.strip()
-        if stripped.lower().startswith("week ") and ("assignment" in stripped.lower()):
-            if current_week is not None:
-                week_blocks.append((current_week, current_lines))
-            parts = stripped.split()
-            week_num = int(parts[1].strip(":").strip())
-            current_week = week_num
-            current_lines = []
-        else:
-            if current_week is not None:
-                current_lines.append(line)
-    if current_week is not None:
-        week_blocks.append((current_week, current_lines))
+    # Split into assignment blocks using the Assignment header pattern
+    # Headers look like: "Assignment-12", "- Assignment-8", "- 5 Assignment", "- 1 Assignment"
+    assignment_splits = re.split(r'(?=Education for Sustainable Development\s*\n)', raw)
 
     all_questions = []
-    for week_num, block_lines in week_blocks:
-        block_text = "\n".join(block_lines)
-        segments = re.split(r'\n\s*(?:1 point|0 points)\s*\n', block_text)
-        for seg in segments[1:]:
-            seg_lines = [l.strip() for l in seg.strip().split("\n") if l.strip()]
-            footer_kw = ["you have not attempted", "click 'cancel'", "atleast one question", "please wait while", "onlinecourses.nptel"]
-            filtered = []
-            for sl in seg_lines:
-                if any(kw in sl.lower() for kw in footer_kw):
+
+    for block in assignment_splits:
+        # Extract week/assignment number from the block header
+        # Patterns: "Assignment-12", "Assignment-11", "- Assignment-8", "- 5 Assignment", "- 1 Assignment"
+        week_match = re.search(r'Assignment[- ]*(\d+)', block)
+        if not week_match:
+            week_match = re.search(r'-\s*(\d+)\s*Assignment', block)
+        if not week_match:
+            continue
+        week_num = int(week_match.group(1))
+
+        # Split into individual questions using "QUESTION N:" pattern
+        q_splits = re.split(r'QUESTION\s+\d+\s*:\s*', block)
+
+        for q_block in q_splits[1:]:  # skip the header before first question
+            lines = q_block.strip().split("\n")
+
+            # Extract the answer line first
+            answer_letter = None
+            answer_line_idx = None
+            for i, line in enumerate(lines):
+                ans_match = re.match(r'\s*Ans[\.\s:]+([A-D])[\.\s=]+(.*)$', line.strip())
+                if ans_match:
+                    answer_letter = ans_match.group(1)
+                    answer_line_idx = i
                     break
-                filtered.append(sl)
-            if len(filtered) < 2:
+
+            if answer_letter is None:
                 continue
+
+            # Everything before the Ans line is question + options
+            content_lines = lines[:answer_line_idx]
+
+            # Parse question text and options from content lines
             question_text = ""
             options = []
-            for fl in filtered:
-                fs = fl.strip()
-                if re.match(r'^A\.\s', fs) and not options: options.append(fs)
-                elif re.match(r'^B\.\s', fs) and len(options) >= 1: options.append(fs)
-                elif re.match(r'^C\.\s', fs) and len(options) >= 2: options.append(fs)
-                elif re.match(r'^D\.\s', fs) and len(options) >= 3: options.append(fs)
-                elif not options:
-                    question_text = (question_text + " " + fs).strip() if question_text else fs
-            if len(options) < 2 or not question_text:
-                continue
-            all_questions.append({"week": week_num, "question": question_text, "options": options, "answer": options[0]})
+            option_pattern = re.compile(r'^([A-D])\.\s+(.+)$')
 
-    answer_key = {
-        (1,0):"D",(1,1):"C",(1,2):"A",(1,3):"B",(1,4):"A",(1,5):"C",(1,6):"B",(1,7):"D",(1,8):"A",(1,9):"C",
-        (2,0):"C",(2,1):"C",(2,2):"A",(2,3):"B",(2,4):"D",(2,5):"C",(2,6):"D",(2,7):"D",(2,8):"A",(2,9):"C",
-        (3,0):"D",(3,1):"C",(3,2):"A",(3,3):"C",(3,4):"D",(3,5):"C",(3,6):"D",(3,7):"D",(3,8):"A",(3,9):"C",
-        (4,0):"A",(4,1):"D",(4,2):"A",(4,3):"D",(4,4):"B",(4,5):"D",(4,6):"A",(4,7):"D",(4,8):"C",(4,9):"C",
-        (5,0):"C",(5,1):"D",(5,2):"D",(5,3):"D",(5,4):"D",(5,5):"D",(5,6):"A",(5,7):"D",(5,8):"A",(5,9):"A",
-        (6,0):"A",(6,1):"D",(6,2):"C",(6,3):"B",(6,4):"D",(6,5):"D",(6,6):"D",(6,7):"A",(6,8):"A",(6,9):"A",
-        (7,0):"D",(7,1):"D",(7,2):"B",(7,3):"B",(7,4):"D",(7,5):"D",(7,6):"A",(7,7):"A",(7,8):"A",(7,9):"A",
-        (8,0):"D",(8,1):"B",(8,2):"A",(8,3):"B",(8,4):"D",(8,5):"B",(8,6):"A",(8,7):"A",(8,8):"A",(8,9):"A",
-        (9,0):"B",(9,1):"B",(9,2):"C",(9,3):"A",(9,4):"A",(9,5):"B",(9,6):"A",(9,7):"A",(9,8):"C",(9,9):"A",
-        (10,0):"B",(10,1):"C",(10,2):"A",(10,3):"D",(10,4):"D",(10,5):"B",(10,6):"C",(10,7):"D",(10,8):"A",(10,9):"C",
-        (11,0):"B",(11,1):"D",(11,2):"D",(11,3):"D",(11,4):"D",(11,5):"D",(11,6):"A",(11,7):"D",(11,8):"C",(11,9):"C",
-        (12,0):"B",(12,1):"B",(12,2):"A",(12,3):"A",(12,4):"D",(12,5):"D",(12,6):"A",(12,7):"A",(12,8):"A",(12,9):"A",
-    }
-    for i, q in enumerate(all_questions):
-        same_week = [qq for qq in all_questions[:i] if qq["week"] == q["week"]]
-        key = (q["week"], len(same_week))
-        if key in answer_key:
-            letter_idx = ord(answer_key[key]) - ord("A")
-            if letter_idx < len(q["options"]):
-                q["answer"] = q["options"][letter_idx]
+            for line in content_lines:
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                # Skip header/noise lines
+                if any(kw in stripped for kw in ["NPTEL Online", "Indian Institute", "TYPE OF QUESTIONS",
+                                                  "Number of questions", "___________", "Education for Sustainable"]):
+                    continue
+
+                # Check if line contains one or more options (sometimes multiple on same line)
+                # Try to find options like "A. xxx B. xxx C. xxx D. xxx" on single line
+                multi_opt = re.findall(r'([A-D])\.\s+(.+?)(?=\s+[A-D]\.\s|$)', stripped)
+                if multi_opt and len(multi_opt) >= 2:
+                    for letter, text in multi_opt:
+                        opt_text = f"{letter}. {text.strip()}"
+                        options.append(opt_text)
+                    continue
+
+                opt_match = option_pattern.match(stripped)
+                if opt_match:
+                    options.append(stripped)
+                else:
+                    # It's part of the question text
+                    # Strip leading "Q1.", "Q2.", etc.
+                    cleaned = re.sub(r'^Q\d+\.\s*', '', stripped)
+                    if cleaned:
+                        question_text = (question_text + " " + cleaned).strip() if question_text else cleaned
+
+            if not question_text or len(options) < 2:
+                continue
+
+            # Clean up options - normalize spacing
+            clean_options = []
+            for opt in options:
+                # Remove extra interior spaces caused by PDF extraction
+                clean_opt = re.sub(r'\s{2,}', ' ', opt).strip()
+                clean_options.append(clean_opt)
+
+            # Determine the correct answer option
+            correct_answer = None
+            for opt in clean_options:
+                if opt.startswith(f"{answer_letter}."):
+                    correct_answer = opt
+                    break
+
+            if correct_answer is None:
+                continue
+
+            # Clean up question text - remove extra interior spaces from PDF
+            question_text = re.sub(r'\s{2,}', ' ', question_text).strip()
+
+            all_questions.append({
+                "week": week_num,
+                "question": question_text,
+                "options": clean_options,
+                "answer": correct_answer,
+            })
+
+    # Sort by week number, then by original order within each week
+    all_questions.sort(key=lambda q: q["week"])
+
     return all_questions
 
 
@@ -448,7 +491,7 @@ def render_active_question():
                 st.session_state.sequential_feedback[idx] = (selected == q["answer"])
                 st.rerun()
         else:
-            user_ans = st.session_state.answers[idx]
+            user_ans = st.session_state.answers.get(idx)
             is_correct = st.session_state.sequential_feedback[idx]
             for opt in q["options"]:
                 if opt == user_ans and is_correct: st.markdown(f'<div class="opt-correct">&#10003; {opt} — Correct</div>', unsafe_allow_html=True)
@@ -565,7 +608,7 @@ def main():
                 st.markdown('<div class="week-start-btn">', unsafe_allow_html=True)
                 if st.button("Start", key=f"week_{w}", use_container_width=True):
                     st.session_state.current_week = w
-                    st.session_state.q_index = 0; st.session_state.answers = {}; st.session_state.show_results = False
+                    st.session_state.q_index = 0; st.session_state.answers = {}; st.session_state.sequential_feedback = {}; st.session_state.show_results = False
                     wqs = get_week_questions(questions, w)
                     indices = [questions.index(q) for q in wqs]
                     st.session_state.quiz_questions = prepare_quiz(indices, questions,
@@ -590,29 +633,62 @@ def main():
         show_results_section(quiz_qs, st.session_state.answers, label)
         
         st.markdown("---")
-        c1, c2 = st.columns(2)
-        if st.session_state.mode == "week" and st.session_state.current_week + 1 in weeks:
-            next_w = st.session_state.current_week + 1
-            with c1:
-                st.markdown('<div class="next-btn">', unsafe_allow_html=True)
-                if st.button(f"Continue to Week {next_w}", use_container_width=True):
-                    st.session_state.current_week = next_w
-                    st.session_state.q_index = 0; st.session_state.answers = {}; st.session_state.show_results = False
-                    wqs = get_week_questions(questions, next_w)
+        if st.session_state.mode == "week":
+            has_next = st.session_state.current_week + 1 in weeks
+            cols = st.columns(3) if has_next else st.columns(2)
+            
+            with cols[0]:
+                st.markdown('<div class="week-start-btn">', unsafe_allow_html=True)
+                if st.button(f"Retake Week {st.session_state.current_week}", use_container_width=True):
+                    w = st.session_state.current_week
+                    st.session_state.q_index = 0; st.session_state.answers = {}; st.session_state.sequential_feedback = {}; st.session_state.show_results = False
+                    wqs = get_week_questions(questions, w)
                     indices = [questions.index(q) for q in wqs]
                     st.session_state.quiz_questions = prepare_quiz(indices, questions, st.session_state.shuffle_questions, st.session_state.shuffle_options)
                     st.rerun()
                 st.markdown('</div>', unsafe_allow_html=True)
+                
+            if has_next:
+                next_w = st.session_state.current_week + 1
+                with cols[1]:
+                    st.markdown('<div class="next-btn">', unsafe_allow_html=True)
+                    if st.button(f"Continue to Week {next_w}", use_container_width=True):
+                        st.session_state.current_week = next_w
+                        st.session_state.q_index = 0; st.session_state.answers = {}; st.session_state.sequential_feedback = {}; st.session_state.show_results = False
+                        wqs = get_week_questions(questions, next_w)
+                        indices = [questions.index(q) for q in wqs]
+                        st.session_state.quiz_questions = prepare_quiz(indices, questions, st.session_state.shuffle_questions, st.session_state.shuffle_options)
+                        st.rerun()
+                    st.markdown('</div>', unsafe_allow_html=True)
+                with cols[2]:
+                    st.markdown('<div class="home-btn">', unsafe_allow_html=True)
+                    if st.button("Back to Home", key="home_res", use_container_width=True):
+                        reset_quiz(); st.rerun()
+                    st.markdown('</div>', unsafe_allow_html=True)
+            else:
+                with cols[1]:
+                    st.markdown('<div class="home-btn">', unsafe_allow_html=True)
+                    if st.button("Back to Home", key="home_res2", use_container_width=True):
+                        reset_quiz(); st.rerun()
+                    st.markdown('</div>', unsafe_allow_html=True)
+        else:
+            c1, c2 = st.columns(2)
+            with c1:
+                st.markdown('<div class="week-start-btn">', unsafe_allow_html=True)
+                m_text = "120 Questions" if st.session_state.mode == "120" else "Random Quiz"
+                if st.button(f"Retake {m_text}", use_container_width=True):
+                    st.session_state.q_index = 0; st.session_state.answers = {}; st.session_state.sequential_feedback = {}; st.session_state.show_results = False
+                    if st.session_state.mode == "random":
+                         st.session_state.quiz_questions = prepare_quiz(range(len(questions)), questions, True, st.session_state.shuffle_options)
+                    else:
+                         st.session_state.quiz_questions = prepare_quiz(range(len(questions)), questions, st.session_state.shuffle_questions, st.session_state.shuffle_options)
+                    st.rerun()
+                st.markdown('</div>', unsafe_allow_html=True)
             with c2:
                 st.markdown('<div class="home-btn">', unsafe_allow_html=True)
-                if st.button("Back to Home", key="home_res", use_container_width=True):
+                if st.button("Back to Home", key="home_res3", use_container_width=True):
                     reset_quiz(); st.rerun()
                 st.markdown('</div>', unsafe_allow_html=True)
-        else:
-            st.markdown('<div class="home-btn">', unsafe_allow_html=True)
-            if st.button("Back to Home", key="home_res2", use_container_width=True):
-                reset_quiz(); st.rerun()
-            st.markdown('</div>', unsafe_allow_html=True)
 
     # ─── ACTIVE QUESTION RENDERER (Unified) ───
     else:
