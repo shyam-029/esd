@@ -5,6 +5,7 @@ import os
 import plotly.graph_objects as go
 from collections import defaultdict
 import PyPDF2
+import base64
 
 # ─── Page Config ───
 st.set_page_config(
@@ -540,7 +541,10 @@ def main():
         st.markdown(f"**Total Weeks:** {len(weeks)}")
         if st.session_state.mode is not None:
             st.markdown("---")
-            m_text = "120 Questions" if st.session_state.mode == "120" else st.session_state.mode.title()
+            if st.session_state.mode == "pdf_viewer":
+                m_text = "Previous Year Qs"
+            else:
+                m_text = "120 Questions" if st.session_state.mode == "120" else st.session_state.mode.title()
             st.markdown(f"**Mode:** {m_text}")
             if st.session_state.mode == "week" and st.session_state.current_week:
                 st.markdown(f"**Week:** {st.session_state.current_week}")
@@ -592,6 +596,12 @@ def main():
         st.markdown("### Week Topics")
         for w in weeks:
             st.markdown(f'<span class="week-pill week-pill-{w}">Week {w}: {WEEK_TOPICS.get(w, "")}</span>', unsafe_allow_html=True)
+        st.markdown("---")
+        st.markdown("### Previous Year Questions")
+        st.markdown('<div class="mode-card" style="background: linear-gradient(145deg, #2a101f, #4a1d35); border: 1px solid rgba(236,72,153,0.15); box-shadow: 0 4px 20px rgba(236,72,153,0.08); min-height: auto; padding: 1.2rem;"><h3 style="color:#ec4899; margin-bottom: 0.2rem;">ESD 2025 Questions</h3><p style="margin-bottom: 0.8rem;">View the previous year question paper in PDF format.</p></div>', unsafe_allow_html=True)
+        if st.button("View Previous Year Questions", key="pdf_btn", use_container_width=True):
+            st.session_state.mode = "pdf_viewer"; st.rerun()
+
         if st.session_state.history:
             st.markdown("---"); st.markdown("### Your Progress"); render_history_chart()
 
@@ -689,6 +699,22 @@ def main():
                 if st.button("Back to Home", key="home_res3", use_container_width=True):
                     reset_quiz(); st.rerun()
                 st.markdown('</div>', unsafe_allow_html=True)
+
+    # ─── PDF VIEWER MODE ───
+    elif st.session_state.mode == "pdf_viewer":
+        st.markdown('<div class="hero-banner" style="padding:1.5rem;"><h1 style="font-size:1.6rem;">Previous Year Questions</h1><p>ESD 2025</p></div>', unsafe_allow_html=True)
+        pdf_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ESD_2025.pdf")
+        if os.path.exists(pdf_path):
+            with open(pdf_path, "rb") as f:
+                base64_pdf = base64.b64encode(f.read()).decode('utf-8')
+            pdf_display = f'<iframe src="data:application/pdf;base64,{base64_pdf}" width="100%" height="800px" type="application/pdf" style="border:1px solid rgba(255,255,255,0.1); border-radius: 12px;"></iframe>'
+            st.markdown(pdf_display, unsafe_allow_html=True)
+            
+            st.markdown("<br>", unsafe_allow_html=True)
+            with open(pdf_path, "rb") as f:
+                st.download_button(label="Download PDF", data=f, file_name="ESD_2025.pdf", mime="application/pdf", use_container_width=True)
+        else:
+            st.error("ESD_2025.pdf file not found in the application directory.")
 
     # ─── ACTIVE QUESTION RENDERER (Unified) ───
     else:
